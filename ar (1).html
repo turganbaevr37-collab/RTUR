@@ -1,0 +1,2204 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AR Анатомия — Сердце человека (3D + WebXR)</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Шрифт Inter и JetBrains Mono для ЭКГ/ЧСС -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <!-- Three.js (r128) и OrbitControls -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        cardio: {
+                            bg: '#050912',
+                            panel: 'rgba(11, 18, 32, 0.82)',
+                            crimson: '#E11D48',
+                            arterial: '#F43F5E',
+                            venous: '#0EA5E9',
+                            cyan: '#06B6D4',
+                            electric: '#FACC15'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #050912;
+            color: #F8FAFC;
+            font-family: 'Inter', sans-serif;
+            user-select: none;
+        }
+        /* Фоновое видео для AR режима через камеру */
+        #ar-camera-video {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            object-fit: cover;
+            z-index: 0;
+            display: none;
+        }
+        /* Контейнер 3D сцены */
+        #canvas-container {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+            touch-action: none;
+        }
+        /* Стеклянные панели */
+        .glass-panel {
+            background: rgba(11, 18, 32, 0.82);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border: 1px solid rgba(56, 189, 248, 0.16);
+            box-shadow: 0 12px 40px -6px rgba(0, 0, 0, 0.75);
+        }
+        .glass-button {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.11);
+            transition: all 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .glass-button:hover {
+            background: rgba(244, 63, 94, 0.16);
+            border-color: rgba(244, 63, 94, 0.48);
+            transform: translateY(-1px);
+        }
+        .glass-button.active {
+            background: linear-gradient(135deg, rgba(225, 29, 72, 0.34), rgba(6, 182, 212, 0.28));
+            border-color: #F43F5E;
+            box-shadow: 0 0 18px rgba(244, 63, 94, 0.32);
+        }
+        /* Интерактивные 3D метки (Hotspots) */
+        .hotspot-pin {
+            position: absolute;
+            transform: translate(-50%, -50%);
+            z-index: 15;
+            cursor: pointer;
+            transition: opacity 0.2s ease, transform 0.2s ease;
+        }
+        .hotspot-dot {
+            width: 26px;
+            height: 26px;
+            border-radius: 50%;
+            background: rgba(225, 29, 72, 0.92);
+            border: 2px solid #FFFFFF;
+            box-shadow: 0 0 14px rgba(244, 63, 94, 0.95);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 11px;
+            font-weight: 800;
+            color: #FFFFFF;
+            animation: cardioPulseRing 2s infinite;
+        }
+        .hotspot-pin.selected .hotspot-dot {
+            background: #06B6D4;
+            color: #041014;
+            transform: scale(1.25);
+            box-shadow: 0 0 22px #06B6D4;
+        }
+        .hotspot-label {
+            position: absolute;
+            left: 32px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: rgba(8, 13, 24, 0.92);
+            border: 1px solid rgba(244, 63, 94, 0.45);
+            padding: 3px 10px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 600;
+            white-space: nowrap;
+            color: #F1F5F9;
+            pointer-events: none;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+        }
+        .hotspot-pin.selected .hotspot-label {
+            border-color: #06B6D4;
+            color: #67E8F9;
+        }
+        @keyframes cardioPulseRing {
+            0% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.8); }
+            70% { box-shadow: 0 0 0 12px rgba(244, 63, 94, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0); }
+        }
+        /* Кастомный ползунок ЧСС и масштаба */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: rgba(255, 255, 255, 0.14);
+            height: 5px;
+            border-radius: 999px;
+            outline: none;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 15px;
+            height: 15px;
+            border-radius: 50%;
+            background: #F43F5E;
+            border: 2px solid #FFFFFF;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(244, 63, 94, 0.8);
+        }
+        /* Скроллбар */
+        .custom-scroll::-webkit-scrollbar {
+            width: 5px;
+        }
+        .custom-scroll::-webkit-scrollbar-track {
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 8px;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb {
+            background: rgba(244, 63, 94, 0.45);
+            border-radius: 8px;
+        }
+        .ar-reticle-overlay {
+            pointer-events: none;
+            background: radial-gradient(circle at center, transparent 58%, rgba(6, 182, 212, 0.14) 100%);
+        }
+    </style>
+</head>
+<body class="antialiased">
+
+    <!-- Живое видео с камеры для AR-режима -->
+    <video id="ar-camera-video" autoplay playsinline muted></video>
+
+    <!-- Контейнер 3D-сцены Three.js -->
+    <div id="canvas-container"></div>
+
+    <!-- Слой плавающих 3D-меток (Hotspots) -->
+    <div id="hotspots-layer" class="fixed inset-0 pointer-events-none z-10 overflow-hidden"></div>
+
+    <!-- Индикатор активного AR-режима -->
+    <div id="ar-overlay-hud" class="hidden fixed inset-0 ar-reticle-overlay z-10 pointer-events-none">
+        <div class="absolute top-20 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-full bg-rose-500/20 border border-rose-400/50 backdrop-blur-md flex items-center gap-2 text-xs font-semibold text-rose-200 whitespace-nowrap">
+            <span class="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
+            AR-КАМЕРА АКТИВНА • Вращайте модель и меняйте масштаб
+        </div>
+    </div>
+
+    <!-- ВЕРХНЯЯ ПАНЕЛЬ НАВИГАЦИИ -->
+    <header class="fixed top-0 left-0 right-0 z-20 p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <!-- Логотип -->
+        <div class="glass-panel rounded-2xl px-3.5 py-2 flex items-center gap-3 pointer-events-auto">
+            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-rose-500 to-cyan-500 flex items-center justify-center shadow-lg shadow-rose-500/30">
+                <svg class="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24">
+                    <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
+                </svg>
+            </div>
+            <div>
+                <div class="flex items-center gap-2">
+                    <h1 class="text-sm sm:text-base font-bold tracking-tight text-white">AR Анатомия: Сердце</h1>
+                    <span class="px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-md bg-rose-500/20 text-rose-300 border border-rose-500/30">3D + AR</span>
+                </div>
+                <p class="text-[11px] text-slate-400 hidden sm:block">Кардиологический интерактивный атлас</p>
+            </div>
+        </div>
+
+        <!-- Выбор одной из 3 моделей сердца -->
+        <nav class="glass-panel rounded-2xl p-1.5 flex items-center gap-1 sm:gap-1.5 pointer-events-auto overflow-x-auto max-w-full">
+            <button onclick="selectModel('external')" id="btn-model-external" class="glass-button active px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap">
+                <span>🫀</span>
+                <span>Внешнее строение</span>
+            </button>
+            <button onclick="selectModel('internal')" id="btn-model-internal" class="glass-button px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap">
+                <span>🩸</span>
+                <span>Разрез и камеры</span>
+            </button>
+            <button onclick="selectModel('conduction')" id="btn-model-conduction" class="glass-button px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap">
+                <span>⚡</span>
+                <span>Проводящая система и ЭКГ</span>
+            </button>
+        </nav>
+
+        <!-- Кнопка запуска AR и справки -->
+        <div class="flex items-center gap-2 pointer-events-auto">
+            <button onclick="toggleARHelpModal(true)" title="Инструкция по AR" class="glass-panel hover:bg-slate-800/80 w-10 h-10 rounded-xl flex items-center justify-center text-slate-300 hover:text-white transition">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                </svg>
+            </button>
+
+            <button id="btn-ar-toggle" onclick="toggleARMode()" class="px-3.5 sm:px-4 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-cyan-500 hover:from-rose-500 hover:to-cyan-400 text-white font-bold text-xs sm:text-sm shadow-lg shadow-rose-500/25 flex items-center gap-2 transition transform active:scale-95">
+                <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/>
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/>
+                </svg>
+                <span id="ar-btn-text">Запустить AR (Камера)</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- ЛЕВАЯ ПАНЕЛЬ ИНСТРУМЕНТОВ, ПУЛЬСА (ЧСС) И ЖИВОГО МОНИТОРА ЭКГ -->
+    <div class="fixed left-3 sm:left-4 top-20 sm:top-24 z-20 flex flex-col gap-2.5 pointer-events-none max-w-[260px] sm:max-w-[285px]">
+
+        <!-- Кардиомонитор: Пульс (ЧСС) и живой осциллограф ЭКГ -->
+        <div class="glass-panel rounded-2xl p-3 pointer-events-auto border border-rose-500/25">
+            <div class="flex items-center justify-between mb-1.5">
+                <div class="flex items-center gap-2">
+                    <span id="pulse-indicator-dot" class="w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_10px_#F43F5E]"></span>
+                    <span class="text-[11px] font-bold uppercase tracking-wider text-slate-300">Кардиомонитор</span>
+                </div>
+                <div class="font-mono text-sm font-bold text-rose-400">
+                    <span id="bpm-display">72</span> <span class="text-[10px] text-slate-400 font-sans">уд/мин</span>
+                </div>
+            </div>
+
+            <!-- Живой график ЭКГ (Canvas) -->
+            <div class="relative w-full h-14 rounded-xl bg-slate-950/90 border border-slate-800 overflow-hidden mb-2.5">
+                <canvas id="ecg-canvas" class="w-full h-full block"></canvas>
+                <div id="ecg-phase-badge" class="absolute top-1 right-1.5 text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-900/80 text-cyan-300 border border-cyan-500/20">
+                    Систола / Диастола
+                </div>
+            </div>
+
+            <!-- Ползунок регулировки ЧСС (40 - 180 уд/мин) -->
+            <div class="flex items-center gap-2">
+                <span class="text-[10px] font-mono text-slate-400">40</span>
+                <input type="range" id="bpm-slider" min="40" max="180" value="72" oninput="updateHeartRate(this.value)" class="flex-1">
+                <span class="text-[10px] font-mono text-slate-400">180</span>
+            </div>
+            <div class="flex justify-between text-[10px] text-slate-400 mt-1">
+                <button onclick="setPresetBPM(55)" class="hover:text-cyan-300 transition">Покой (55)</button>
+                <button onclick="setPresetBPM(75)" class="hover:text-emerald-300 transition">Норма (75)</button>
+                <button onclick="setPresetBPM(145)" class="hover:text-rose-400 transition">Нагрузка (145)</button>
+            </div>
+        </div>
+
+        <!-- Кнопки управления 3D-моделью -->
+        <div class="flex flex-wrap sm:flex-col gap-1.5 pointer-events-auto">
+            <!-- Специфичные переключатели для Модели 2 (Разрез сердца) -->
+            <div id="internal-controls" class="hidden flex flex-col gap-1.5">
+                <button id="btn-toggle-wall" onclick="toggleAnteriorWall()" class="glass-panel glass-button active px-3 py-2 rounded-xl flex items-center justify-between text-xs font-medium text-slate-200">
+                    <span class="flex items-center gap-2">
+                        <svg class="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+                        </svg>
+                        <span>Передняя стенка</span>
+                    </span>
+                    <span id="wall-status-text" class="text-[10px] font-bold text-cyan-300">Скрыта (Разрез)</span>
+                </button>
+
+                <button id="btn-toggle-blood" onclick="toggleBloodFlow()" class="glass-panel glass-button active px-3 py-2 rounded-xl flex items-center justify-between text-xs font-medium text-slate-200">
+                    <span class="flex items-center gap-2">
+                        <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/>
+                        </svg>
+                        <span>Поток крови</span>
+                    </span>
+                    <span id="blood-status-text" class="text-[10px] font-bold text-emerald-300">Вкл</span>
+                </button>
+            </div>
+
+            <!-- Общие инструменты камеры и меток -->
+            <div class="flex flex-wrap gap-1.5">
+                <button id="btn-autorotate" onclick="toggleAutoRotate()" class="glass-panel glass-button p-2.5 rounded-xl flex items-center gap-1.5 text-xs font-medium text-slate-200" title="Автовращение">
+                    <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                    </svg>
+                    <span class="hidden md:inline">Вращение</span>
+                </button>
+
+                <button id="btn-hotspots" onclick="toggleHotspotsVisibility()" class="glass-panel glass-button active p-2.5 rounded-xl flex items-center gap-1.5 text-xs font-medium text-slate-200" title="3D-метки">
+                    <svg class="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/>
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/>
+                    </svg>
+                    <span class="hidden md:inline">Метки</span>
+                </button>
+
+                <button onclick="resetCameraView()" class="glass-panel glass-button p-2.5 rounded-xl flex items-center gap-1.5 text-xs font-medium text-slate-200" title="Сбросить ракурс">
+                    <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>
+                    </svg>
+                    <span class="hidden md:inline">Сброс</span>
+                </button>
+
+                <button id="btn-sound-pulse" onclick="togglePulseSound()" class="glass-panel glass-button p-2.5 rounded-xl flex items-center gap-1.5 text-xs font-medium text-slate-200" title="Звук сердцебиения (Тук-тук)">
+                    <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/>
+                    </svg>
+                    <span class="hidden md:inline">Звук</span>
+                </button>
+            </div>
+
+            <!-- Панель настроек AR-камеры (появляется только в режиме AR) -->
+            <div id="ar-controls-box" class="hidden glass-panel rounded-2xl p-2.5 border border-cyan-500/40 space-y-2 w-full">
+                <div class="flex items-center justify-between text-[11px]">
+                    <span class="text-cyan-300 font-semibold">Масштаб в AR:</span>
+                    <span id="ar-scale-val" class="font-mono text-white">1.0x</span>
+                </div>
+                <input type="range" id="ar-scale-slider" min="0.4" max="2.2" step="0.1" value="1.0" oninput="updateARScale(this.value)" class="w-full">
+                <button onclick="switchARCamera()" class="w-full py-1.5 px-2.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-xs font-semibold text-cyan-200 flex items-center justify-center gap-1.5">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+                    </svg>
+                    <span>Сменить камеру (Фронт/Тыл)</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ПРАВАЯ ОБРАЗОВАТЕЛЬНАЯ ПАНЕЛЬ (ДЕСКТОП) / НИЖНЯЯ КАРТОЧКА (МОБИЛЬНЫЕ) -->
+    <aside id="info-drawer" class="fixed bottom-0 right-0 left-0 sm:left-auto sm:top-24 sm:bottom-4 sm:right-4 sm:w-96 z-20 glass-panel rounded-t-3xl sm:rounded-3xl flex flex-col transition-transform duration-300 max-h-[50vh] sm:max-h-none pointer-events-auto">
+        <!-- Заголовок модели -->
+        <div class="p-4 pb-3 border-b border-slate-700/60 flex items-center justify-between">
+            <div>
+                <div class="flex items-center gap-2">
+                    <span id="model-badge" class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-300">Анатомия сердца</span>
+                    <span id="model-scale" class="text-[11px] text-slate-400 font-mono">Масса ~250–300 г</span>
+                </div>
+                <h2 id="model-title" class="text-base sm:text-lg font-bold text-white mt-1">Внешнее строение сердца</h2>
+            </div>
+            <button onclick="toggleDrawerCollapse()" id="btn-collapse-drawer" class="sm:hidden p-2 rounded-xl bg-white/5 text-slate-300">
+                <svg id="drawer-chevron" class="w-5 h-5 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
+                </svg>
+            </button>
+        </div>
+
+        <!-- Вкладки -->
+        <div class="px-4 pt-2.5 flex gap-3 border-b border-slate-800">
+            <button onclick="switchInfoTab('overview')" id="tab-overview" class="pb-2 text-xs font-semibold border-b-2 border-rose-500 text-rose-400 transition">Обзор</button>
+            <button onclick="switchInfoTab('parts')" id="tab-parts" class="pb-2 text-xs font-semibold border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition">Структуры (Метки)</button>
+            <button onclick="switchInfoTab('quiz')" id="tab-quiz" class="pb-2 text-xs font-semibold border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition flex items-center gap-1">
+                <span>Мед-тест</span>
+                <span class="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
+            </button>
+        </div>
+
+        <!-- Содержимое вкладки -->
+        <div id="drawer-body" class="p-4 overflow-y-auto custom-scroll flex-1 space-y-4"></div>
+    </aside>
+
+    <!-- МОДАЛЬНОЕ ОКНО ИНСТРУКЦИИ ПО AR -->
+    <div id="ar-help-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="glass-panel rounded-3xl max-w-md w-full p-6 border border-rose-500/30 relative">
+            <button onclick="toggleARHelpModal(false)" class="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-slate-300">✕</button>
+            <div class="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-400/40 flex items-center justify-center text-2xl mb-4">🫀</div>
+            <h3 class="text-xl font-bold text-white mb-2">Изучение сердца в AR</h3>
+            <p class="text-sm text-slate-300 leading-relaxed mb-4">
+                Поместите бьющееся 3D-сердце прямо на свой рабочий стол или в комнату с помощью камеры устройства:
+            </p>
+            <div class="space-y-3 text-xs text-slate-300 mb-6">
+                <div class="p-3 rounded-xl bg-white/5 border border-white/10">
+                    <div class="font-bold text-rose-400 mb-1">1. Живая AR-камера (Любое устройство)</div>
+                    Нажмите <b>«Запустить AR (Камера)»</b> и разрешите доступ к камере. Модель сердца наложится поверх реального мира. Используйте ползунок масштаба и жесты вращения.
+                </div>
+                <div class="p-3 rounded-xl bg-white/5 border border-white/10">
+                    <div class="font-bold text-cyan-400 mb-1">2. Нативный WebXR (ARCore / ARKit)</div>
+                    На поддерживаемых смартфонах автоматически активируется пространственное позиционирование WebXR.
+                </div>
+            </div>
+            <button onclick="toggleARHelpModal(false)" class="w-full py-3 rounded-xl bg-gradient-to-r from-rose-600 to-cyan-500 text-white font-bold text-sm">Понятно, начать!</button>
+        </div>
+    </div>
+
+    <!-- ВСПЛЫВАЮЩЕЕ УВЕДОМЛЕНИЕ -->
+    <div id="toast-message" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900/95 border border-rose-500/40 text-xs sm:text-sm text-white shadow-2xl opacity-0 pointer-events-none transition-opacity duration-300"></div>
+
+    <script>
+        // =========================================================================
+        // 1. АНАТОМИЧЕСКАЯ БАЗА ЗНАНИЙ ПО СЕРДЦУ ЧЕЛОВЕКА
+        // =========================================================================
+        const HEART_DATA = {
+            external: {
+                id: 'external',
+                badge: 'Макроанатомия сердца',
+                scale: 'Масса ~250–300 г',
+                title: 'Внешнее строение сердца',
+                description: 'Сердце человека — полый фиброзно-мышечный орган конусовидной формы, расположенный в грудной полости (в средостении). Оно работает как двойной насос, перекачивая около 5 литров крови в минуту в покое.',
+                facts: [
+                    'За сутки сердце совершает около 100 000 сокращений и перекачивает более 7 000 литров крови.',
+                    'Верхушка сердца обращена вниз, вперёд и влево — именно поэтому сердечный толчок прощупывается в 5-м левом межреберье.',
+                    'Собственное кровоснабжение миокарда обеспечивают правая и левая коронарные (венечные) артерии, отходящие от основания аорты.'
+                ],
+                legend: [
+                    { color: '#E11D48', name: 'Миокард желудочков и коронарные артерии' },
+                    { color: '#F43F5E', name: 'Дуга аорты и её ветви (артериальная кровь)' },
+                    { color: '#0EA5E9', name: 'Полые вены и лёгочный ствол (венозная кровь)' }
+                ],
+                hotspots: [
+                    {
+                        id: 'ext-aorta',
+                        title: 'Дуга аорты и её три ветви',
+                        short: 'Дуга аорты',
+                        pos: [0.15, 2.35, 0.1],
+                        camPos: [0.5, 2.8, 5.5],
+                        target: [0.15, 1.9, 0.1],
+                        detail: 'Крупнейший артериальный сосуд организма. От выпуклой части дуги отходят 3 ветви: плечеголовной ствол, левая общая сонная артерия и левая подключичная артерия, снабжающие кровью голову и верхние конечности.'
+                    },
+                    {
+                        id: 'ext-svc',
+                        title: 'Верхняя полая вена (ВПВ)',
+                        short: 'Верхняя полая вена',
+                        pos: [-1.05, 1.95, -0.15],
+                        camPos: [-2.8, 2.2, 5.2],
+                        target: [-0.9, 1.6, 0],
+                        detail: 'Крупный венозный ствол, собирающий бедную кислородом кровь от головы, шеи, верхних конечностей и стенок грудной полости в правое предсердие.'
+                    },
+                    {
+                        id: 'ext-pulm',
+                        title: 'Лёгочный ствол',
+                        short: 'Лёгочный ствол',
+                        pos: [0.45, 1.55, 0.65],
+                        camPos: [1.5, 1.8, 5.4],
+                        target: [0.3, 1.3, 0.4],
+                        detail: 'Выходит из правого желудочка и делится под дугой аорты на правую и левую лёгочные артерии, несущие венозную кровь в лёгкие для газообмена.'
+                    },
+                    {
+                        id: 'ext-coronary',
+                        title: 'Коронарные (венечные) артерии',
+                        short: 'Коронарные артерии',
+                        pos: [0.35, 0.1, 1.25],
+                        camPos: [1.2, 0.2, 4.8],
+                        target: [0.2, -0.1, 0.8],
+                        detail: 'Сеть сосудов на поверхности эпикарда, питающих саму сердечную мышцу (миокард). Закупорка коронарной артерии тромбом приводит к инфаркту миокарда.'
+                    },
+                    {
+                        id: 'ext-lv',
+                        title: 'Левый желудочек и верхушка сердца',
+                        short: 'Левый желудочек',
+                        pos: [0.75, -1.15, 0.75],
+                        camPos: [2.2, -1.2, 5.2],
+                        target: [0.5, -0.9, 0.3],
+                        detail: 'Самая мощная камера сердца. Выталкивает артериальную кровь в аорту под высоким давлением (~120 мм рт. ст.) в большой круг кровообращения.'
+                    },
+                    {
+                        id: 'ext-ra',
+                        title: 'Правое предсердие и ушко',
+                        short: 'Правое предсердие',
+                        pos: [-1.25, 0.65, 0.55],
+                        camPos: [-3.2, 0.8, 5.0],
+                        target: [-1.0, 0.5, 0.2],
+                        detail: 'Принимает венозную кровь из верхней и нижней полых вен, а также из венечного синуса самого сердца.'
+                    }
+                ],
+                quiz: [
+                    {
+                        question: 'Какие три крупные артерии отходят непосредственно от дуги аорты?',
+                        options: [
+                            'Плечеголовной ствол, левая общая сонная и левая подключичная артерии',
+                            'Правая и левая лёгочные артерии и верхняя полая вена',
+                            'Коронарные артерии и нижняя полая вена'
+                        ],
+                        correct: 0,
+                        explanation: 'Верно! От дуги аорты последовательно отходят плечеголовной ствол, левая общая сонная артерия и левая подключичная артерия.'
+                    },
+                    {
+                        question: 'Какой сосуд выносит венозную кровь из правого желудочка в направлении лёгких?',
+                        options: ['Аорта', 'Лёгочный ствол', 'Нижняя полая вена'],
+                        correct: 1,
+                        explanation: 'Правильно! Лёгочный ствол (единственная артерия в организме взрослого, несущая венозную кровь) направляет её в малый круг кровообращения.'
+                    },
+                    {
+                        question: 'Как называются артерии, питающие саму сердечную мышцу (миокард)?',
+                        options: ['Сонные артерии', 'Коронарные (венечные) артерии', 'Подключичные артерии'],
+                        correct: 1,
+                        explanation: 'Точно! Коронарные артерии оплетают сердце подобно венцу и снабжают миокард кислородом.'
+                    }
+                ]
+            },
+
+            internal: {
+                id: 'internal',
+                badge: 'Гемодинамика и клапаны',
+                scale: '4 камеры • 4 клапана',
+                title: 'Внутреннее строение (Разрез)',
+                description: 'Фронтальный разрез сердца открывает четыре изолированные камеры: два верхних предсердия и два нижних желудочка. Сплошная межжелудочковая перегородка предотвращает смешивание венозной (правая половина) и артериальной (левая половина) крови.',
+                facts: [
+                    'Стенка левого желудочка в 3 раза толще стенки правого (12–15 мм против 4–5 мм), так как качает кровь по всему телу.',
+                    'Створчатые клапаны (трёхстворчатый и митральный) удерживаются сухожильными хордами и сосочковыми мышцами, чтобы створки не выворачивались в предсердия.',
+                    'Первый тон сердца («тук») возникает при закрытии створчатых клапанов, второй («дуб») — при захлопывании полулунных клапанов.'
+                ],
+                legend: [
+                    { color: '#0EA5E9', name: 'Венозная кровь (правые отделы)' },
+                    { color: '#F43F5E', name: 'Артериальная кровь (левые отделы)' },
+                    { color: '#FDE047', name: 'Клапанный аппарат сердца' }
+                ],
+                hotspots: [
+                    {
+                        id: 'int-ra',
+                        title: 'Правое предсердие',
+                        short: 'Правое предсердие',
+                        pos: [-1.05, 0.75, 0.1],
+                        camPos: [-2.2, 1.0, 5.5],
+                        target: [-0.8, 0.6, 0],
+                        detail: 'Сюда впадают верхняя и нижняя полые вены. При сокращении предсердий венозная кровь через трёхстворчатый клапан поступает в правый желудочек.'
+                    },
+                    {
+                        id: 'int-tricuspid',
+                        title: 'Трёхстворчатый (трикуспидальный) клапан',
+                        short: 'Трикуспидальный клапан',
+                        pos: [-0.85, 0.1, 0.15],
+                        camPos: [-1.8, 0.1, 4.8],
+                        target: [-0.7, 0.0, 0],
+                        detail: 'Расположен между правым предсердием и правым желудочком. Препятствует обратному току венозной крови в предсердие во время систолы желудочков.'
+                    },
+                    {
+                        id: 'int-rv',
+                        title: 'Правый желудочек',
+                        short: 'Правый желудочек',
+                        pos: [-0.55, -0.75, 0.15],
+                        camPos: [-1.4, -0.8, 5.2],
+                        target: [-0.5, -0.7, 0],
+                        detail: 'Имеет относительно тонкий миокард (~4–5 мм). Нагнетает венозную кровь через полулунный клапан в лёгочный ствол (малый круг кровообращения).'
+                    },
+                    {
+                        id: 'int-septum',
+                        title: 'Межжелудочковая перегородка',
+                        short: 'Перегородка',
+                        pos: [0.05, -0.75, 0.2],
+                        camPos: [0.1, -0.7, 4.6],
+                        target: [0.05, -0.7, 0],
+                        detail: 'Мощная мышечно-фиброзная стена, полностью разделяющая правый и левый желудочки и не дающая артериальной и венозной крови смешиваться.'
+                    },
+                    {
+                        id: 'int-mitral',
+                        title: 'Митральный (двустворчатый) клапан',
+                        short: 'Митральный клапан',
+                        pos: [0.85, 0.15, 0.15],
+                        camPos: [2.0, 0.2, 4.8],
+                        target: [0.75, 0.1, 0],
+                        detail: 'Расположен между левым предсердием и левым желудочком. Состоит из двух прочных створок, выдерживающих высокое давление систолы левого желудочка.'
+                    },
+                    {
+                        id: 'int-lv',
+                        title: 'Левый желудочек (толстый миокард)',
+                        short: 'Левый желудочек',
+                        pos: [0.75, -0.85, 0.15],
+                        camPos: [2.2, -0.9, 5.2],
+                        target: [0.65, -0.8, 0],
+                        detail: 'Имеет самый толстый мышечный слой (12–15 мм). Выбрасывает обогащённую кислородом артериальную кровь через аортальный клапан в аорту.'
+                    }
+                ],
+                quiz: [
+                    {
+                        question: 'Какой клапан разделяет левое предсердие и левый желудочек?',
+                        options: ['Трёхстворчатый (трикуспидальный)', 'Митральный (двустворчатый)', 'Лёгочный полулунный'],
+                        correct: 1,
+                        explanation: 'Верно! Между левым предсердием и левым желудочком находится двустворчатый (митральный) клапан.'
+                    },
+                    {
+                        question: 'Почему стенка левого желудочка примерно в 3 раза толще стенки правого?',
+                        options: [
+                            'Потому что левый желудочек вмещает в 3 раза больше крови',
+                            'Потому что он выталкивает кровь в большой круг кровообращения с высоким сопротивлением',
+                            'Потому что в нём располагается синоатриальный узел'
+                        ],
+                        correct: 1,
+                        explanation: 'Правильно! Для продвижения крови по всему большому кругу кровообращения требуется в 5–6 раз большее давление, чем в малом круге.'
+                    },
+                    {
+                        question: 'Какая кровь находится в правом предсердии и правом желудочке?',
+                        options: ['Артериальная (насыщенная кислородом)', 'Венозная (бедная кислородом)', 'Смешанная'],
+                        correct: 1,
+                        explanation: 'Отлично! В правой половине сердца течёт венозная кровь, которая затем направляется в лёгкие.'
+                    }
+                ]
+            },
+
+            conduction: {
+                id: 'conduction',
+                badge: 'Электрофизиология и ЭКГ',
+                scale: 'Автоматия 60–80 уд/мин',
+                title: 'Проводящая система сердца',
+                description: 'Сердце способно сокращаться ритмично без внешних нервных стимулов благодаря атипичным кардиомиоцитам проводящей системы. Электрический импульс зарождается в синоатриальном узле и строго последовательно охватывает миокард, формируя зубцы P, Q, R, S, T на ЭКГ.',
+                facts: [
+                    'Синоатриальный (СА) узел — главный водитель ритма первого порядка (пейсмейкер), генерирующий 60–90 импульсов в минуту.',
+                    'В атриовентрикулярном (АВ) узле импульс задерживается на ~0,1 секунды (сегмент PQ на ЭКГ), чтобы предсердия успели перекачать кровь в желудочки до их сокращения.',
+                    'Скорость проведения импульса по волокнам Пуркинье достигает 4 м/с — это в 10 раз быстрее обычного миокарда.'
+                ],
+                legend: [
+                    { color: '#FACC15', name: 'Водители ритма (СА-узел и АВ-узел)' },
+                    { color: '#38BDF8', name: 'Пучок Гиса, его ножки и волокна Пуркинье' },
+                    { color: '#F43F5E', name: 'Волна электрической деполяризации (импульс)' }
+                ],
+                hotspots: [
+                    {
+                        id: 'cond-sa',
+                        title: 'Синоатриальный (СА) узел (узел Киса–Флека)',
+                        short: 'СА-узел (Пейсмейкер)',
+                        pos: [-0.95, 1.15, 0.25],
+                        camPos: [-2.4, 1.4, 5.2],
+                        target: [-0.8, 1.0, 0.1],
+                        detail: 'Расположен в стенке правого предсердия у места впадения верхней полой вены. Главный водитель ритма сердца; возбуждение предсердий от СА-узла формирует зубец P на ЭКГ.'
+                    },
+                    {
+                        id: 'cond-av',
+                        title: 'Атриовентрикулярный (АВ) узел (узел Ашоффа–Тавары)',
+                        short: 'АВ-узел',
+                        pos: [-0.25, 0.35, 0.15],
+                        camPos: [-1.0, 0.5, 4.8],
+                        target: [-0.2, 0.3, 0],
+                        detail: 'Находится в нижней части межпредсердной перегородки. Обеспечивает физиологическую задержку импульса, координируя последовательность сокращения предсердий и желудочков.'
+                    },
+                    {
+                        id: 'cond-his',
+                        title: 'Пучок Гиса и его ножки (правая и левая)',
+                        short: 'Пучок Гиса',
+                        pos: [0.0, -0.35, 0.15],
+                        camPos: [0.2, -0.3, 4.8],
+                        target: [0.0, -0.4, 0],
+                        detail: 'Единственный мышечный мостик, проводящий возбуждение от предсердий к желудочкам. В межжелудочковой перегородке делится на правую и левую ножки.'
+                    },
+                    {
+                        id: 'cond-purkinje',
+                        title: 'Волокна Пуркинье',
+                        short: 'Волокна Пуркинье',
+                        pos: [0.85, -1.15, 0.35],
+                        camPos: [2.2, -1.1, 5.0],
+                        target: [0.6, -1.0, 0.1],
+                        detail: 'Конечные разветвления в толще миокарда желудочков. Мгновенно охватывают возбуждением оба желудочка от верхушки к основанию, формируя высокий комплекс QRS на ЭКГ.'
+                    }
+                ],
+                quiz: [
+                    {
+                        question: 'Какой элемент проводящей системы является главным водителем ритма (пейсмейкером) здорового сердца?',
+                        options: ['Пучок Гиса', 'Синоатриальный (СА) узел', 'Волокна Пуркинье'],
+                        correct: 1,
+                        explanation: 'Верно! Синоатриальный узел в правом предсердии задаёт нормальный синусовый ритм сердца.'
+                    },
+                    {
+                        question: 'Какой зубец на электрокардиограмме (ЭКГ) отражает возбуждение (деполяризацию) предсердий?',
+                        options: ['Зубец P', 'Комплекс QRS', 'Зубец T'],
+                        correct: 0,
+                        explanation: 'Правильно! Зубец P соответствует распространению импульса от СА-узла по правому и левому предсердиям.'
+                    },
+                    {
+                        question: 'Зачем нужна физиологическая задержка импульса в атриовентрикулярном (АВ) узле?',
+                        options: [
+                            'Чтобы желудочки успели наполниться кровью во время сокращения предсердий',
+                            'Чтобы замедлить пульс во время бега',
+                            'Для закрытия аортального клапана'
+                        ],
+                        correct: 0,
+                        explanation: 'Точно! Задержка в АВ-узле не даёт предсердиям и желудочкам сокращаться одновременно.'
+                    }
+                ]
+            }
+        };
+
+        // =========================================================================
+        // 2. ГЛОБАЛЬНОЕ СОСТОЯНИЕ 3D-СЦЕНЫ, КАРДИОЦИКЛА И AR
+        // =========================================================================
+        let scene, camera, renderer, controls;
+        let currentModelGroup = null;
+        let currentModelKey = 'external';
+        let currentTab = 'overview';
+        let selectedHotspotId = null;
+
+        let isAutoRotate = false;
+        let showHotspots = true;
+        let isDrawerCollapsed = false;
+
+        // Кардиоцикл и ЭКГ
+        let heartBPM = 72;
+        let cardiacPhase = 0; // 0.0 -> 1.0 (один полный сердечный цикл)
+        let ecgHistory = new Array(220).fill(0);
+        let isSoundEnabled = false;
+        let audioCtx = null;
+        let lubPlayed = false;
+        let dubPlayed = false;
+
+        // Специфичные переключатели для разреза сердца
+        let showAnteriorWall = false; // false = разрез открыт, true = стенка полупрозрачно закрыта
+        let showBloodFlow = true;
+
+        // Плавная анимация перелёта камеры к выбранной 3D-метке
+        let cameraTransition = null;
+
+        // Переменные AR
+        let isARActive = false;
+        let arCameraStream = null;
+        let currentFacingMode = 'environment';
+        let xrSession = null;
+        let arUserScale = 1.0;
+
+        // Ссылки на анимируемые 3D-узлы текущей модели
+        let modelRefs = {};
+        const clock = new THREE.Clock();
+        let quizAnswers = {};
+
+        // =========================================================================
+        // 3. ИНИЦИАЛИЗАЦИЯ THREE.JS И ОСВЕЩЕНИЯ
+        // =========================================================================
+        function initThreeScene() {
+            const container = document.getElementById('canvas-container');
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x050912);
+            scene.fog = new THREE.FogExp2(0x050912, 0.032);
+
+            camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(0, 0.5, 7.6);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.25;
+            renderer.xr.enabled = true;
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.06;
+            controls.minDistance = 2.8;
+            controls.maxDistance = 16;
+            controls.autoRotate = isAutoRotate;
+            controls.autoRotateSpeed = 1.2;
+
+            // Прерываем плавный перелёт камеры, если пользователь начал вращать вручную
+            controls.addEventListener('start', () => {
+                cameraTransition = null;
+            });
+
+            setupCardioLights();
+            createAmbientParticles();
+            loadHeartModel('external');
+
+            window.addEventListener('resize', onWindowResize);
+            renderer.setAnimationLoop(animate);
+        }
+
+        function setupCardioLights() {
+            const ambient = new THREE.AmbientLight(0xe2e8f0, 0.7);
+            scene.add(ambient);
+
+            const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
+            keyLight.position.set(5, 8, 7);
+            scene.add(keyLight);
+
+            const warmFill = new THREE.PointLight(0xF43F5E, 1.4, 22);
+            warmFill.position.set(5, -3, 5);
+            scene.add(warmFill);
+
+            const coolRim = new THREE.PointLight(0x06B6D4, 1.4, 22);
+            coolRim.position.set(-6, 4, -4);
+            scene.add(coolRim);
+
+            const topRim = new THREE.DirectionalLight(0x93C5FD, 0.75);
+            topRim.position.set(-3, 7, -6);
+            scene.add(topRim);
+        }
+
+        let particleField = null;
+        function createAmbientParticles() {
+            const count = 200;
+            const geo = new THREE.BufferGeometry();
+            const pos = new Float32Array(count * 3);
+            const col = new Float32Array(count * 3);
+
+            const c1 = new THREE.Color(0xF43F5E);
+            const c2 = new THREE.Color(0x0EA5E9);
+
+            for (let i = 0; i < count; i++) {
+                pos[i * 3] = (Math.random() - 0.5) * 24;
+                pos[i * 3 + 1] = (Math.random() - 0.5) * 20;
+                pos[i * 3 + 2] = (Math.random() - 0.5) * 24;
+
+                const c = i % 2 === 0 ? c1 : c2;
+                col[i * 3] = c.r;
+                col[i * 3 + 1] = c.g;
+                col[i * 3 + 2] = c.b;
+            }
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+
+            particleField = new THREE.Points(geo, new THREE.PointsMaterial({
+                size: 0.07,
+                vertexColors: true,
+                transparent: true,
+                opacity: 0.5
+            }));
+            scene.add(particleField);
+        }
+
+        // =========================================================================
+        // 4. ПРОЦЕДУРНОЕ ПОСТРОЕНИЕ 3D-МОДЕЛЕЙ СЕРДЦА
+        // =========================================================================
+
+        // Вспомогательная функция создания анатомически скульптурированного тела желудочков
+        function createSculptedVentriclesGeometry(scaleFactor = 1.0) {
+            const geo = new THREE.SphereGeometry(1.45 * scaleFactor, 48, 48);
+            const pos = geo.attributes.position;
+            const v = new THREE.Vector3();
+
+            for (let i = 0; i < pos.count; i++) {
+                v.fromBufferAttribute(pos, i);
+                // Нормализованная высота от -1 (верхушка) до +1 (основание)
+                const ny = v.y / (1.45 * scaleFactor);
+
+                // Конусовидное сужение к верхушке сердца и наклон верхушки влево (+X в нашей ориентации)
+                const taper = ny < 0 ? (1.0 + ny * 0.58) : (1.0 - ny * 0.14);
+                v.x *= taper * 1.08;
+                v.z *= taper * 0.86;
+                v.y *= 1.18;
+
+                // Смещение верхушки влево (анатомическая левая сторона пациента = +X на экране)
+                if (ny < 0) {
+                    v.x += Math.pow(-ny, 1.45) * 0.52 * scaleFactor;
+                    v.z += Math.pow(-ny, 1.5) * 0.18 * scaleFactor;
+                }
+
+                // Лёгкая передняя межжелудочковая борозда
+                const sulcus = Math.exp(-Math.pow((v.x - 0.12 * scaleFactor) * 3.2, 2)) * (v.z > 0 ? 0.08 * scaleFactor : 0);
+                v.z -= sulcus;
+
+                pos.setXYZ(i, v.x, v.y, v.z);
+            }
+            geo.computeVertexNormals();
+            return geo;
+        }
+
+        // Общий блок магистральных сосудов (Дуга аорты с 3 ветвями, Лёгочный ствол, Полые вены)
+        function buildGreatVesselsGroup(opacity = 1.0) {
+            const vessels = new THREE.Group();
+            const isTransparent = opacity < 1.0;
+
+            const arterialMat = new THREE.MeshStandardMaterial({
+                color: 0xE11D48,
+                roughness: 0.32,
+                metalness: 0.1,
+                emissive: 0x4C0519,
+                emissiveIntensity: 0.35,
+                transparent: isTransparent,
+                opacity: opacity
+            });
+
+            const venousMat = new THREE.MeshStandardMaterial({
+                color: 0x0284C7,
+                roughness: 0.35,
+                metalness: 0.1,
+                emissive: 0x0C4A6E,
+                emissiveIntensity: 0.35,
+                transparent: isTransparent,
+                opacity: opacity
+            });
+
+            // 1. Дуга аорты
+            const aortaCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(0.05, 0.9, 0.05),
+                new THREE.Vector3(-0.1, 1.85, 0.15),
+                new THREE.Vector3(0.15, 2.38, -0.05),
+                new THREE.Vector3(0.55, 2.15, -0.45),
+                new THREE.Vector3(0.52, 0.6, -0.65),
+                new THREE.Vector3(0.45, -1.65, -0.65)
+            ]);
+            const aortaMesh = new THREE.Mesh(new THREE.TubeGeometry(aortaCurve, 64, 0.31, 20, false), arterialMat);
+            vessels.add(aortaMesh);
+
+            // Три ветви дуги аорты:
+            // а) Плечеголовной ствол
+            const branch1 = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.72, 16), arterialMat);
+            branch1.position.set(-0.08, 2.65, 0.05);
+            branch1.rotation.z = 0.18;
+            // б) Левая общая сонная артерия
+            const branch2 = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.10, 0.78, 16), arterialMat);
+            branch2.position.set(0.16, 2.72, -0.05);
+            branch2.rotation.z = -0.05;
+            // в) Левая подключичная артерия
+            const branch3 = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.10, 0.75, 16), arterialMat);
+            branch3.position.set(0.39, 2.65, -0.18);
+            branch3.rotation.z = -0.22;
+            vessels.add(branch1, branch2, branch3);
+
+            // 2. Лёгочный ствол (выходит из правого желудочка впереди аорты и делится на правую и левую ветви)
+            const pulmCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(-0.25, 0.85, 0.45),
+                new THREE.Vector3(0.15, 1.52, 0.55),
+                new THREE.Vector3(0.45, 1.75, 0.22)
+            ]);
+            const pulmTrunk = new THREE.Mesh(new THREE.TubeGeometry(pulmCurve, 32, 0.25, 18, false), venousMat);
+
+            // Левая лёгочная артерия
+            const leftPulmCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(0.45, 1.75, 0.22),
+                new THREE.Vector3(0.95, 1.78, 0.05),
+                new THREE.Vector3(1.45, 1.68, -0.15)
+            ]);
+            const leftPulm = new THREE.Mesh(new THREE.TubeGeometry(leftPulmCurve, 24, 0.18, 16, false), venousMat);
+
+            // Правая лёгочная артерия (проходит под дугой аорты направо пациента / влево экрана)
+            const rightPulmCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(0.45, 1.75, 0.22),
+                new THREE.Vector3(-0.35, 1.72, -0.15),
+                new THREE.Vector3(-1.35, 1.65, -0.25)
+            ]);
+            const rightPulm = new THREE.Mesh(new THREE.TubeGeometry(rightPulmCurve, 24, 0.18, 16, false), venousMat);
+            vessels.add(pulmTrunk, leftPulm, rightPulm);
+
+            // 3. Верхняя полая вена (ВПВ) и Нижняя полая вена (НПВ)
+            const svc = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.25, 1.35, 20), venousMat);
+            svc.position.set(-1.05, 1.75, -0.12);
+
+            const ivc = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.27, 0.95, 20), venousMat);
+            ivc.position.set(-0.98, -1.35, -0.25);
+            vessels.add(svc, ivc);
+
+            // 4. Лёгочные вены (4 сосуда, впадающие в левое предсердие с артериальной кровью)
+            const pvPositions = [
+                [1.15, 0.95, -0.35, -0.25],
+                [1.15, 0.55, -0.35, -0.25],
+                [-0.45, 0.85, -0.65, 0.3],
+                [-0.45, 0.5, -0.65, 0.3]
+            ];
+            pvPositions.forEach(p => {
+                const pv = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.75, 14), arterialMat);
+                pv.position.set(p[0], p[1], p[2]);
+                pv.rotation.z = Math.PI / 2 + p[3];
+                vessels.add(pv);
+            });
+
+            return vessels;
+        }
+
+        // --- МОДЕЛЬ 1: ВНЕШНЕЕ СТРОЕНИЕ СЕРДЦА ---
+        function buildExternalHeartModel() {
+            const root = new THREE.Group();
+
+            // Магистральные сосуды
+            const vessels = buildGreatVesselsGroup(1.0);
+            root.add(vessels);
+
+            // Группа предсердий (сокращается в систолу предсердий)
+            const atriaGroup = new THREE.Group();
+            const atriumMat = new THREE.MeshStandardMaterial({
+                color: 0xBE123C,
+                roughness: 0.36,
+                metalness: 0.08,
+                emissive: 0x4C0519,
+                emissiveIntensity: 0.3
+            });
+
+            const rightAtrium = new THREE.Mesh(new THREE.SphereGeometry(0.76, 32, 32), atriumMat);
+            rightAtrium.scale.set(0.95, 1.12, 0.92);
+            rightAtrium.position.set(-0.98, 0.65, 0.12);
+
+            const leftAtrium = new THREE.Mesh(new THREE.SphereGeometry(0.72, 32, 32), atriumMat);
+            leftAtrium.scale.set(0.95, 1.05, 0.95);
+            leftAtrium.position.set(0.78, 0.72, -0.18);
+
+            atriaGroup.add(rightAtrium, leftAtrium);
+            root.add(atriaGroup);
+
+            // Группа желудочков (сокращается в систолу желудочков)
+            const ventriclesGroup = new THREE.Group();
+            const myocardiumMat = new THREE.MeshStandardMaterial({
+                color: 0x9F1239,
+                roughness: 0.34,
+                metalness: 0.08,
+                emissive: 0x4C0519,
+                emissiveIntensity: 0.35
+            });
+
+            const ventriclesMesh = new THREE.Mesh(createSculptedVentriclesGeometry(1.0), myocardiumMat);
+            ventriclesMesh.position.set(0.05, -0.25, 0.05);
+            ventriclesGroup.add(ventriclesMesh);
+
+            // Эпикардиальная жировая прослойка в венечной борозде
+            const fatRing = new THREE.Mesh(
+                new THREE.TorusGeometry(1.22, 0.11, 14, 48),
+                new THREE.MeshStandardMaterial({ color: 0xFBBF24, roughness: 0.55, transparent: true, opacity: 0.65 })
+            );
+            fatRing.rotation.x = Math.PI / 2 + 0.18;
+            fatRing.rotation.y = -0.15;
+            fatRing.position.set(0.02, 0.42, 0.05);
+            ventriclesGroup.add(fatRing);
+
+            // Коронарные (венечные) артерии и вены на поверхности миокарда
+            const coronaryArtMat = new THREE.MeshStandardMaterial({
+                color: 0xFF2E55,
+                emissive: 0x9F1239,
+                emissiveIntensity: 0.55,
+                roughness: 0.25
+            });
+            const coronaryVeinMat = new THREE.MeshStandardMaterial({
+                color: 0x38BDF8,
+                emissive: 0x0369A1,
+                emissiveIntensity: 0.4,
+                roughness: 0.3
+            });
+
+            // Передняя межжелудочковая ветвь левой коронарной артерии (LAD)
+            const ladCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(0.28, 0.65, 0.95),
+                new THREE.Vector3(0.24, 0.15, 1.24),
+                new THREE.Vector3(0.32, -0.45, 1.15),
+                new THREE.Vector3(0.52, -1.15, 0.85),
+                new THREE.Vector3(0.75, -1.68, 0.42)
+            ]);
+            ventriclesGroup.add(new THREE.Mesh(new THREE.TubeGeometry(ladCurve, 40, 0.045, 10, false), coronaryArtMat));
+
+            // Диагональная ветвь
+            const diagCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(0.24, 0.15, 1.24),
+                new THREE.Vector3(0.68, -0.15, 1.12),
+                new THREE.Vector3(1.05, -0.65, 0.78)
+            ]);
+            ventriclesGroup.add(new THREE.Mesh(new THREE.TubeGeometry(diagCurve, 24, 0.032, 8, false), coronaryArtMat));
+
+            // Правая коронарная артерия (RCA)
+            const rcaCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(-0.35, 0.62, 0.92),
+                new THREE.Vector3(-0.95, 0.35, 0.85),
+                new THREE.Vector3(-1.25, -0.15, 0.45),
+                new THREE.Vector3(-0.95, -0.75, 0.65)
+            ]);
+            ventriclesGroup.add(new THREE.Mesh(new THREE.TubeGeometry(rcaCurve, 32, 0.042, 10, false), coronaryArtMat));
+
+            // Большая вена сердца (параллельно LAD)
+            const gcvCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(0.65, -1.55, 0.52),
+                new THREE.Vector3(0.42, -0.5, 1.13),
+                new THREE.Vector3(0.35, 0.25, 1.21),
+                new THREE.Vector3(0.85, 0.48, 0.92)
+            ]);
+            ventriclesGroup.add(new THREE.Mesh(new THREE.TubeGeometry(gcvCurve, 32, 0.034, 8, false), coronaryVeinMat));
+
+            root.add(ventriclesGroup);
+
+            modelRefs = {
+                type: 'external',
+                atriaGroup,
+                ventriclesGroup,
+                vessels
+            };
+
+            return root;
+        }
+
+        // --- МОДЕЛЬ 2: ВНУТРЕННЕЕ СТРОЕНИЕ (РАЗРЕЗ СЕРДЦА И ПОТОКИ КРОВИ) ---
+        function buildInternalHeartModel() {
+            const root = new THREE.Group();
+
+            // Полупрозрачные магистральные сосуды
+            const vessels = buildGreatVesselsGroup(0.65);
+            root.add(vessels);
+
+            // Задняя половина сердца (стенка миокарда + 4 камеры)
+            const backWallMat = new THREE.MeshStandardMaterial({
+                color: 0x881337,
+                roughness: 0.4,
+                side: THREE.DoubleSide
+            });
+
+            // Задняя полусфера желудочков
+            const backVentriclesGeo = new THREE.SphereGeometry(1.48, 40, 40, Math.PI, Math.PI);
+            const pos = backVentriclesGeo.attributes.position;
+            const v = new THREE.Vector3();
+            for (let i = 0; i < pos.count; i++) {
+                v.fromBufferAttribute(pos, i);
+                const ny = v.y / 1.48;
+                const taper = ny < 0 ? (1.0 + ny * 0.55) : (1.0 - ny * 0.12);
+                v.x *= taper * 1.12;
+                v.z *= taper * 0.9;
+                v.y *= 1.18;
+                if (ny < 0) v.x += Math.pow(-ny, 1.45) * 0.52;
+                pos.setXYZ(i, v.x, v.y, v.z);
+            }
+            backVentriclesGeo.computeVertexNormals();
+            const backVentricles = new THREE.Mesh(backVentriclesGeo, backWallMat);
+            backVentricles.position.set(0.05, -0.25, 0.02);
+            root.add(backVentricles);
+
+            // Внутренние полости камер (правая — синеватый оттенок, левая — ярко-алый)
+            const rightChamberMat = new THREE.MeshStandardMaterial({
+                color: 0x0C4A6E,
+                roughness: 0.5,
+                side: THREE.DoubleSide
+            });
+            const leftChamberMat = new THREE.MeshStandardMaterial({
+                color: 0x9F1239,
+                roughness: 0.45,
+                side: THREE.DoubleSide
+            });
+
+            // Полость правого предсердия
+            const raCavity = new THREE.Mesh(new THREE.SphereGeometry(0.62, 24, 24, Math.PI, Math.PI), rightChamberMat);
+            raCavity.position.set(-0.92, 0.72, 0.04);
+            // Полость левого предсердия
+            const laCavity = new THREE.Mesh(new THREE.SphereGeometry(0.58, 24, 24, Math.PI, Math.PI), leftChamberMat);
+            laCavity.position.set(0.82, 0.75, 0.04);
+
+            // Полость правого желудочка
+            const rvCavity = new THREE.Mesh(new THREE.SphereGeometry(0.68, 24, 24, Math.PI, Math.PI), rightChamberMat);
+            rvCavity.scale.set(0.85, 1.45, 0.8);
+            rvCavity.rotation.z = -0.22;
+            rvCavity.position.set(-0.52, -0.72, 0.06);
+
+            // Полость левого желудочка
+            const lvCavity = new THREE.Mesh(new THREE.SphereGeometry(0.65, 24, 24, Math.PI, Math.PI), leftChamberMat);
+            lvCavity.scale.set(0.82, 1.52, 0.8);
+            lvCavity.rotation.z = -0.25;
+            lvCavity.position.set(0.68, -0.78, 0.06);
+
+            root.add(raCavity, laCavity, rvCavity, lvCavity);
+
+            // Межжелудочковая и межпредсердная перегородка (в центре разреза)
+            const septumCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(-0.08, 1.15, 0.08),
+                new THREE.Vector3(-0.05, 0.25, 0.12),
+                new THREE.Vector3(0.08, -0.65, 0.12),
+                new THREE.Vector3(0.32, -1.55, 0.08)
+            ]);
+            const septumMesh = new THREE.Mesh(
+                new THREE.TubeGeometry(septumCurve, 32, 0.14, 14, false),
+                new THREE.MeshStandardMaterial({ color: 0xE11D48, roughness: 0.35 })
+            );
+            root.add(septumMesh);
+
+            // Толстая внешняя стенка левого желудочка (срез миокарда ~15 мм)
+            const lvWallCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(1.22, 0.35, 0.08),
+                new THREE.Vector3(1.38, -0.45, 0.1),
+                new THREE.Vector3(1.15, -1.25, 0.1),
+                new THREE.Vector3(0.55, -1.78, 0.08)
+            ]);
+            const lvThickWall = new THREE.Mesh(
+                new THREE.TubeGeometry(lvWallCurve, 32, 0.19, 14, false),
+                new THREE.MeshStandardMaterial({ color: 0xF43F5E, roughness: 0.32 })
+            );
+            root.add(lvThickWall);
+
+            // Тонкая внешняя стенка правого желудочка (~5 мм)
+            const rvWallCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(-1.32, 0.25, 0.08),
+                new THREE.Vector3(-1.25, -0.55, 0.1),
+                new THREE.Vector3(-0.75, -1.28, 0.1),
+                new THREE.Vector3(0.25, -1.75, 0.08)
+            ]);
+            const rvThinWall = new THREE.Mesh(
+                new THREE.TubeGeometry(rvWallCurve, 32, 0.09, 14, false),
+                new THREE.MeshStandardMaterial({ color: 0xFB7185, roughness: 0.35 })
+            );
+            root.add(rvThinWall);
+
+            // Анимированные створки клапанов (Трёхстворчатый и Митральный)
+            const valveMat = new THREE.MeshStandardMaterial({
+                color: 0xFDE047,
+                emissive: 0xCA8A04,
+                emissiveIntensity: 0.45,
+                roughness: 0.25
+            });
+
+            // Трёхстворчатый клапан (справа)
+            const triLeftLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.05, 0.22), valveMat);
+            triLeftLeaf.position.set(-1.02, 0.12, 0.12);
+            const triRightLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.05, 0.22), valveMat);
+            triRightLeaf.position.set(-0.62, 0.12, 0.12);
+
+            // Митральный клапан (слева)
+            const mitLeftLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.05, 0.22), valveMat);
+            mitLeftLeaf.position.set(0.62, 0.16, 0.12);
+            const mitRightLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.05, 0.22), valveMat);
+            mitRightLeaf.position.set(1.02, 0.16, 0.12);
+
+            root.add(triLeftLeaf, triRightLeaf, mitLeftLeaf, mitRightLeaf);
+
+            // Передняя съёмная стенка сердца (полупрозрачная крышка)
+            const frontWallGeo = new THREE.SphereGeometry(1.5, 40, 40, 0, Math.PI);
+            const fPos = frontWallGeo.attributes.position;
+            for (let i = 0; i < fPos.count; i++) {
+                v.fromBufferAttribute(fPos, i);
+                const ny = v.y / 1.5;
+                const taper = ny < 0 ? (1.0 + ny * 0.55) : (1.0 - ny * 0.12);
+                v.x *= taper * 1.12;
+                v.z *= taper * 0.9;
+                v.y *= 1.18;
+                if (ny < 0) v.x += Math.pow(-ny, 1.45) * 0.52;
+                fPos.setXYZ(i, v.x, v.y, v.z);
+            }
+            frontWallGeo.computeVertexNormals();
+            const frontWallMesh = new THREE.Mesh(
+                frontWallGeo,
+                new THREE.MeshPhysicalMaterial({
+                    color: 0xBE123C,
+                    transparent: true,
+                    opacity: 0.42,
+                    roughness: 0.25,
+                    side: THREE.DoubleSide
+                })
+            );
+            frontWallMesh.position.set(0.05, -0.25, 0.05);
+            frontWallMesh.visible = showAnteriorWall;
+            root.add(frontWallMesh);
+
+            // Траектории потоков крови (Венозная — синяя, Артериальная — красная)
+            const venousPath = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(-1.05, 2.2, -0.1),   // Верхняя полая вена
+                new THREE.Vector3(-0.95, 0.85, 0.15),  // Правое предсердие
+                new THREE.Vector3(-0.82, 0.1, 0.18),   // Трёхстворчатый клапан
+                new THREE.Vector3(-0.55, -0.85, 0.2),  // Правый желудочек
+                new THREE.Vector3(-0.25, 0.45, 0.35),  // Выход в лёгочный ствол
+                new THREE.Vector3(0.25, 1.65, 0.45),   // Лёгочный ствол
+                new THREE.Vector3(1.35, 1.68, -0.1)    // В лёгкие
+            ]);
+
+            const arterialPath = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(1.35, 0.85, -0.25),  // Из лёгочных вен
+                new THREE.Vector3(0.82, 0.78, 0.15),   // Левое предсердие
+                new THREE.Vector3(0.82, 0.15, 0.18),   // Митральный клапан
+                new THREE.Vector3(0.68, -0.95, 0.2),   // Левый желудочек
+                new THREE.Vector3(0.25, 0.35, 0.12),   // Выход в аорту
+                new THREE.Vector3(0.05, 2.25, 0.05),   // Дуга аорты
+                new THREE.Vector3(0.52, -0.85, -0.65)  // Нисходящая аорта
+            ]);
+
+            const bloodParticlesGroup = new THREE.Group();
+            bloodParticlesGroup.visible = showBloodFlow;
+
+            const venousParticles = [];
+            const arterialParticles = [];
+            const cellGeo = new THREE.SphereGeometry(0.068, 12, 12);
+            const vCellMat = new THREE.MeshBasicMaterial({ color: 0x38BDF8 });
+            const aCellMat = new THREE.MeshBasicMaterial({ color: 0xFF3B6B });
+
+            const pCount = 26;
+            for (let i = 0; i < pCount; i++) {
+                const vp = new THREE.Mesh(cellGeo, vCellMat);
+                bloodParticlesGroup.add(vp);
+                venousParticles.push({ mesh: vp, offset: i / pCount });
+
+                const ap = new THREE.Mesh(cellGeo, aCellMat);
+                bloodParticlesGroup.add(ap);
+                arterialParticles.push({ mesh: ap, offset: i / pCount });
+            }
+            root.add(bloodParticlesGroup);
+
+            modelRefs = {
+                type: 'internal',
+                root,
+                frontWallMesh,
+                bloodParticlesGroup,
+                venousPath,
+                arterialPath,
+                venousParticles,
+                arterialParticles,
+                triLeftLeaf,
+                triRightLeaf,
+                mitLeftLeaf,
+                mitRightLeaf
+            };
+
+            return root;
+        }
+
+        // --- МОДЕЛЬ 3: ПРОВОДЯЩАЯ СИСТЕМА СЕРДЦА И ЭКГ ---
+        function buildConductionSystemModel() {
+            const root = new THREE.Group();
+
+            // Полупрозрачный голографический силуэт сердца
+            const ghostMat = new THREE.MeshPhysicalMaterial({
+                color: 0x0EA5E9,
+                transparent: true,
+                opacity: 0.16,
+                roughness: 0.2,
+                metalness: 0.1,
+                side: THREE.DoubleSide,
+                depthWrite: false
+            });
+
+            const ghostVentricles = new THREE.Mesh(createSculptedVentriclesGeometry(1.02), ghostMat);
+            ghostVentricles.position.set(0.05, -0.25, 0.05);
+            root.add(ghostVentricles);
+
+            const ghostVessels = buildGreatVesselsGroup(0.22);
+            root.add(ghostVessels);
+
+            // Материалы узлов и пучков проводящей системы
+            const nodeBaseMat = new THREE.MeshStandardMaterial({
+                color: 0xFACC15,
+                emissive: 0xCA8A04,
+                emissiveIntensity: 0.6,
+                roughness: 0.2
+            });
+
+            const tractMat = new THREE.MeshStandardMaterial({
+                color: 0x38BDF8,
+                emissive: 0x0284C7,
+                emissiveIntensity: 0.55,
+                roughness: 0.25
+            });
+
+            // 1. Синоатриальный (СА) узел — в правом предсердии у впадения ВПВ
+            const saNode = new THREE.Mesh(new THREE.SphereGeometry(0.18, 24, 24), nodeBaseMat.clone());
+            saNode.position.set(-0.95, 1.15, 0.25);
+            root.add(saNode);
+
+            // 2. Атриовентрикулярный (АВ) узел — в нижней части межпредсердной перегородки
+            const avNode = new THREE.Mesh(new THREE.SphereGeometry(0.16, 24, 24), nodeBaseMat.clone());
+            avNode.position.set(-0.25, 0.35, 0.15);
+            root.add(avNode);
+
+            // 3. Межузловые пути (Бахмана, Венкебаха, Тореля) от СА-узла к АВ-узлу и левому предсердию
+            const internodalPaths = [
+                new THREE.CatmullRomCurve3([
+                    new THREE.Vector3(-0.95, 1.15, 0.25),
+                    new THREE.Vector3(-0.75, 0.85, 0.42),
+                    new THREE.Vector3(-0.25, 0.35, 0.15)
+                ]),
+                new THREE.CatmullRomCurve3([
+                    new THREE.Vector3(-0.95, 1.15, 0.25),
+                    new THREE.Vector3(-0.62, 0.72, -0.08),
+                    new THREE.Vector3(-0.25, 0.35, 0.15)
+                ]),
+                // Пучок Бахмана к левому предсердию
+                new THREE.CatmullRomCurve3([
+                    new THREE.Vector3(-0.95, 1.15, 0.25),
+                    new THREE.Vector3(-0.15, 1.18, 0.22),
+                    new THREE.Vector3(0.75, 0.92, 0.12)
+                ])
+            ];
+            internodalPaths.forEach(curve => {
+                root.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 28, 0.032, 10, false), tractMat));
+            });
+
+            // 4. Пучок Гиса + Правая и Левая ножки + Волокна Пуркинье
+            const hisCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(-0.25, 0.35, 0.15),
+                new THREE.Vector3(-0.05, 0.02, 0.15),
+                new THREE.Vector3(0.05, -0.25, 0.15)
+            ]);
+            root.add(new THREE.Mesh(new THREE.TubeGeometry(hisCurve, 18, 0.055, 12, false), tractMat));
+
+            // Правая ножка пучка Гиса -> Волокна Пуркинье правого желудочка
+            const rightBundleCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(0.05, -0.25, 0.15),
+                new THREE.Vector3(-0.12, -0.85, 0.22),
+                new THREE.Vector3(-0.35, -1.35, 0.25),
+                new THREE.Vector3(-0.85, -0.95, 0.35),
+                new THREE.Vector3(-1.12, -0.25, 0.32)
+            ]);
+            root.add(new THREE.Mesh(new THREE.TubeGeometry(rightBundleCurve, 40, 0.042, 10, false), tractMat));
+
+            // Левая ножка пучка Гиса -> Волокна Пуркинье левого желудочка
+            const leftBundleCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(0.05, -0.25, 0.15),
+                new THREE.Vector3(0.28, -0.95, 0.22),
+                new THREE.Vector3(0.55, -1.55, 0.25),
+                new THREE.Vector3(1.05, -0.95, 0.35),
+                new THREE.Vector3(1.22, -0.15, 0.28)
+            ]);
+            root.add(new THREE.Mesh(new THREE.TubeGeometry(leftBundleCurve, 40, 0.046, 10, false), tractMat));
+
+            // Дополнительные веточки волокон Пуркинье
+            const purkinjeBranches = [
+                new THREE.CatmullRomCurve3([new THREE.Vector3(0.55, -1.55, 0.25), new THREE.Vector3(0.95, -1.1, -0.25), new THREE.Vector3(1.1, -0.35, -0.3)]),
+                new THREE.CatmullRomCurve3([new THREE.Vector3(-0.35, -1.35, 0.25), new THREE.Vector3(-0.75, -0.9, -0.25), new THREE.Vector3(-0.95, -0.25, -0.28)])
+            ];
+            purkinjeBranches.forEach(c => {
+                root.add(new THREE.Mesh(new THREE.TubeGeometry(c, 24, 0.028, 8, false), tractMat));
+            });
+
+            // Светящиеся сферы-импульсы возбуждения, бегущие по проводящей системе
+            const pulseMat = new THREE.MeshBasicMaterial({ color: 0xFF2E55 });
+            const pulseGlowMat = new THREE.MeshBasicMaterial({ color: 0xFACC15, transparent: true, opacity: 0.65 });
+
+            function createSpark() {
+                const g = new THREE.Group();
+                g.add(new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 14), pulseMat));
+                g.add(new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 14), pulseGlowMat));
+                return g;
+            }
+
+            const sparkAtria1 = createSpark();
+            const sparkAtria2 = createSpark();
+            const sparkRightV = createSpark();
+            const sparkLeftV = createSpark();
+            root.add(sparkAtria1, sparkAtria2, sparkRightV, sparkLeftV);
+
+            modelRefs = {
+                type: 'conduction',
+                ghostVentricles,
+                saNode,
+                avNode,
+                internodalPaths,
+                hisCurve,
+                rightBundleCurve,
+                leftBundleCurve,
+                sparkAtria1,
+                sparkAtria2,
+                sparkRightV,
+                sparkLeftV
+            };
+
+            return root;
+        }
+
+        // =========================================================================
+        // 5. ПЕРЕКЛЮЧЕНИЕ МОДЕЛЕЙ И УПРАВЛЕНИЕ ЭЛЕМЕНТАМИ
+        // =========================================================================
+        function loadHeartModel(key) {
+            currentModelKey = key;
+            selectedHotspotId = null;
+            cameraTransition = null;
+
+            if (currentModelGroup) {
+                scene.remove(currentModelGroup);
+            }
+
+            if (key === 'external') currentModelGroup = buildExternalHeartModel();
+            else if (key === 'internal') currentModelGroup = buildInternalHeartModel();
+            else if (key === 'conduction') currentModelGroup = buildConductionSystemModel();
+
+            // Применяем текущий масштаб AR, если AR активен
+            if (isARActive) {
+                const s = xrSession ? 0.22 * arUserScale : arUserScale;
+                currentModelGroup.scale.set(s, s, s);
+            }
+
+            scene.add(currentModelGroup);
+
+            // Обновление активных вкладок моделей
+            ['external', 'internal', 'conduction'].forEach(m => {
+                const btn = document.getElementById(`btn-model-${m}`);
+                if (btn) btn.classList.toggle('active', m === key);
+            });
+
+            // Показ/скрытие кнопок разреза и потока крови для 2-й модели
+            const internalBox = document.getElementById('internal-controls');
+            internalBox.classList.toggle('hidden', key !== 'internal');
+
+            // Обновление заголовков карточки
+            const data = HEART_DATA[key];
+            document.getElementById('model-badge').textContent = data.badge;
+            document.getElementById('model-scale').textContent = data.scale;
+            document.getElementById('model-title').textContent = data.title;
+
+            rebuildHotspotPins();
+            renderDrawerContent();
+        }
+
+        function selectModel(key) {
+            if (currentModelKey === key) return;
+            loadHeartModel(key);
+        }
+
+        function toggleAnteriorWall() {
+            showAnteriorWall = !showAnteriorWall;
+            const btn = document.getElementById('btn-toggle-wall');
+            const label = document.getElementById('wall-status-text');
+            if (showAnteriorWall) {
+                btn.classList.remove('active');
+                label.textContent = 'Видна (Полупрозр.)';
+                label.className = 'text-[10px] font-bold text-slate-400';
+            } else {
+                btn.classList.add('active');
+                label.textContent = 'Скрыта (Разрез)';
+                label.className = 'text-[10px] font-bold text-cyan-300';
+            }
+            if (modelRefs.frontWallMesh) {
+                modelRefs.frontWallMesh.visible = showAnteriorWall;
+            }
+        }
+
+        function toggleBloodFlow() {
+            showBloodFlow = !showBloodFlow;
+            const btn = document.getElementById('btn-toggle-blood');
+            const label = document.getElementById('blood-status-text');
+            btn.classList.toggle('active', showBloodFlow);
+            label.textContent = showBloodFlow ? 'Вкл' : 'Выкл';
+            label.className = showBloodFlow ? 'text-[10px] font-bold text-emerald-300' : 'text-[10px] font-bold text-slate-400';
+            if (modelRefs.bloodParticlesGroup) {
+                modelRefs.bloodParticlesGroup.visible = showBloodFlow;
+            }
+        }
+
+        // =========================================================================
+        // 6. ПЛАВАЮЩИЕ 3D-МЕТКИ (HOTSPOTS) И ПЛАВНАЯ ФОКУСИРОВКА КАМЕРЫ
+        // =========================================================================
+        function rebuildHotspotPins() {
+            const layer = document.getElementById('hotspots-layer');
+            layer.innerHTML = '';
+
+            const hotspots = HEART_DATA[currentModelKey].hotspots;
+            hotspots.forEach((hs, idx) => {
+                const pin = document.createElement('div');
+                pin.className = 'hotspot-pin pointer-events-auto';
+                pin.id = `pin-${hs.id}`;
+                pin.innerHTML = `
+                    <div class="hotspot-dot">${idx + 1}</div>
+                    <div class="hotspot-label">${hs.short}</div>
+                `;
+                pin.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    focusOnHotspot(hs.id);
+                });
+                layer.appendChild(pin);
+            });
+        }
+
+        function updateHotspotsScreenPositions() {
+            const layer = document.getElementById('hotspots-layer');
+            if (!showHotspots || !currentModelGroup || xrSession) {
+                layer.style.display = 'none';
+                return;
+            }
+            layer.style.display = 'block';
+
+            const hotspots = HEART_DATA[currentModelKey].hotspots;
+            const tempVec = new THREE.Vector3();
+
+            hotspots.forEach(hs => {
+                const pin = document.getElementById(`pin-${hs.id}`);
+                if (!pin) return;
+
+                tempVec.set(hs.pos[0], hs.pos[1], hs.pos[2]);
+                tempVec.applyMatrix4(currentModelGroup.matrixWorld);
+                tempVec.project(camera);
+
+                if (tempVec.z > 1) {
+                    pin.style.opacity = '0';
+                    pin.style.pointerEvents = 'none';
+                } else {
+                    const x = (tempVec.x * 0.5 + 0.5) * window.innerWidth;
+                    const y = (-tempVec.y * 0.5 + 0.5) * window.innerHeight;
+                    pin.style.left = `${x}px`;
+                    pin.style.top = `${y}px`;
+                    pin.style.opacity = '1';
+                    pin.style.pointerEvents = 'auto';
+                }
+            });
+        }
+
+        function focusOnHotspot(hotspotId) {
+            selectedHotspotId = hotspotId;
+            document.querySelectorAll('.hotspot-pin').forEach(el => el.classList.remove('selected'));
+            const activePin = document.getElementById(`pin-${hotspotId}`);
+            if (activePin) activePin.classList.add('selected');
+
+            // Плавный перелёт камеры к выбранной анатомической структуре (если не в WebXR)
+            const hs = HEART_DATA[currentModelKey].hotspots.find(item => item.id === hotspotId);
+            if (hs && hs.camPos && hs.target && !xrSession) {
+                cameraTransition = {
+                    endPos: new THREE.Vector3(...hs.camPos),
+                    endTarget: new THREE.Vector3(...hs.target)
+                };
+            }
+
+            if (isDrawerCollapsed) toggleDrawerCollapse();
+            switchInfoTab('parts');
+        }
+
+        function toggleAutoRotate() {
+            isAutoRotate = !isAutoRotate;
+            controls.autoRotate = isAutoRotate;
+            document.getElementById('btn-autorotate').classList.toggle('active', isAutoRotate);
+        }
+
+        function toggleHotspotsVisibility() {
+            showHotspots = !showHotspots;
+            document.getElementById('btn-hotspots').classList.toggle('active', showHotspots);
+        }
+
+        function resetCameraView() {
+            selectedHotspotId = null;
+            document.querySelectorAll('.hotspot-pin').forEach(el => el.classList.remove('selected'));
+            cameraTransition = {
+                endPos: new THREE.Vector3(0, 0.5, 7.6),
+                endTarget: new THREE.Vector3(0, 0, 0)
+            };
+        }
+
+        // =========================================================================
+        // 7. ОБРАЗОВАТЕЛЬНАЯ ПАНЕЛЬ И МЕДИЦИНСКИЙ ТЕСТ
+        // =========================================================================
+        function switchInfoTab(tab) {
+            currentTab = tab;
+            ['overview', 'parts', 'quiz'].forEach(t => {
+                const el = document.getElementById(`tab-${t}`);
+                if (t === tab) {
+                    el.classList.add('border-rose-500', 'text-rose-400');
+                    el.classList.remove('border-transparent', 'text-slate-400');
+                } else {
+                    el.classList.remove('border-rose-500', 'text-rose-400');
+                    el.classList.add('border-transparent', 'text-slate-400');
+                }
+            });
+            renderDrawerContent();
+        }
+
+        function renderDrawerContent() {
+            const body = document.getElementById('drawer-body');
+            const data = HEART_DATA[currentModelKey];
+
+            if (currentTab === 'overview') {
+                body.innerHTML = `
+                    <p class="text-xs sm:text-sm text-slate-200 leading-relaxed">
+                        ${data.description}
+                    </p>
+
+                    <div class="p-3 rounded-2xl bg-white/5 border border-white/10">
+                        <h4 class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Цветовая легенда</h4>
+                        <div class="space-y-2">
+                            ${data.legend.map(item => `
+                                <div class="flex items-center gap-2.5 text-xs text-slate-200">
+                                    <span class="w-3 h-3 rounded-full shrink-0" style="background-color: ${item.color}; box-shadow: 0 0 8px ${item.color}"></span>
+                                    <span>${item.name}</span>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+
+                    <div class="space-y-2">
+                        <h4 class="text-[11px] font-bold uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
+                            <span>🩺</span> Физиология и клиника
+                        </h4>
+                        <ul class="space-y-2">
+                            ${data.facts.map(fact => `
+                                <li class="text-xs text-slate-300 bg-rose-500/5 border border-rose-500/20 rounded-xl p-2.5 leading-relaxed">
+                                    ${fact}
+                                </li>
+                            `).join('')}
+                        </ul>
+                    </div>
+                `;
+            } else if (currentTab === 'parts') {
+                body.innerHTML = `
+                    <p class="text-xs text-slate-400 mb-2">Выберите структуру, чтобы сфокусировать камеру и изучить её функцию:</p>
+                    <div class="space-y-2.5">
+                        ${data.hotspots.map((hs, idx) => {
+                            const isSel = selectedHotspotId === hs.id;
+                            return `
+                                <div onclick="focusOnHotspot('${hs.id}')" class="p-3 rounded-2xl border transition cursor-pointer ${isSel ? 'bg-cyan-500/15 border-cyan-400 shadow-lg shadow-cyan-500/10' : 'bg-white/5 border-white/10 hover:border-rose-500/40'}">
+                                    <div class="flex items-center gap-2.5">
+                                        <span class="w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${isSel ? 'bg-cyan-400 text-slate-950' : 'bg-rose-600 text-white'}">${idx + 1}</span>
+                                        <h4 class="text-xs sm:text-sm font-bold text-white">${hs.title}</h4>
+                                    </div>
+                                    <p class="text-xs text-slate-300 mt-2 leading-relaxed">
+                                        ${hs.detail}
+                                    </p>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                `;
+            } else if (currentTab === 'quiz') {
+                const modelAnswers = quizAnswers[currentModelKey] || {};
+                let score = 0;
+                data.quiz.forEach((q, qIdx) => {
+                    if (modelAnswers[qIdx] === q.correct) score++;
+                });
+
+                body.innerHTML = `
+                    <div class="flex items-center justify-between bg-cyan-500/10 border border-cyan-500/30 rounded-xl px-3 py-2">
+                        <span class="text-xs font-semibold text-cyan-200">Кардиологический тест</span>
+                        <span class="text-xs font-bold text-cyan-300">Верно: ${score} из ${data.quiz.length}</span>
+                    </div>
+
+                    <div class="space-y-4">
+                        ${data.quiz.map((q, qIdx) => {
+                            const userChoice = modelAnswers[qIdx];
+                            const hasAnswered = userChoice !== undefined;
+
+                            return `
+                                <div class="p-3.5 rounded-2xl bg-white/5 border border-white/10 space-y-2.5">
+                                    <div class="text-xs sm:text-sm font-semibold text-white">
+                                        ${qIdx + 1}. ${q.question}
+                                    </div>
+                                    <div class="space-y-1.5">
+                                        ${q.options.map((opt, optIdx) => {
+                                            let btnClass = 'bg-slate-800/75 border-slate-700 text-slate-200 hover:border-rose-400';
+                                            if (hasAnswered) {
+                                                if (optIdx === q.correct) {
+                                                    btnClass = 'bg-emerald-500/25 border-emerald-400 text-emerald-200 font-semibold';
+                                                } else if (optIdx === userChoice) {
+                                                    btnClass = 'bg-rose-500/25 border-rose-400 text-rose-200';
+                                                } else {
+                                                    btnClass = 'bg-slate-900/40 border-slate-800 text-slate-500';
+                                                }
+                                            }
+                                            return `
+                                                <button onclick="answerQuizQuestion(${qIdx}, ${optIdx})" class="w-full text-left px-3 py-2 rounded-xl border text-xs transition ${btnClass}">
+                                                    ${opt}
+                                                </button>
+                                            `;
+                                        }).join('')}
+                                    </div>
+                                    ${hasAnswered ? `
+                                        <div class="text-[11px] p-2 rounded-lg ${userChoice === q.correct ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-200'}">
+                                            ${q.explanation}
+                                        </div>
+                                    ` : ''}
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                `;
+            }
+        }
+
+        function answerQuizQuestion(qIdx, optIdx) {
+            if (!quizAnswers[currentModelKey]) quizAnswers[currentModelKey] = {};
+            quizAnswers[currentModelKey][qIdx] = optIdx;
+            renderDrawerContent();
+        }
+
+        function toggleDrawerCollapse() {
+            isDrawerCollapsed = !isDrawerCollapsed;
+            const body = document.getElementById('drawer-body');
+            const chevron = document.getElementById('drawer-chevron');
+            body.classList.toggle('hidden', isDrawerCollapsed);
+            chevron.style.transform = isDrawerCollapsed ? 'rotate(180deg)' : 'rotate(0deg)';
+        }
+
+        // =========================================================================
+        // 8. ПУЛЬС (ЧСС), ЖИВОЙ ОСЦИЛЛОГРАФ ЭКГ (P-Q-R-S-T) И ЗВУК СЕРДЦА
+        // =========================================================================
+        function updateHeartRate(val) {
+            heartBPM = parseInt(val, 10);
+            document.getElementById('bpm-display').textContent = heartBPM;
+            document.getElementById('bpm-slider').value = heartBPM;
+        }
+
+        function setPresetBPM(val) {
+            updateHeartRate(val);
+        }
+
+        // Математическая модель волны ЭКГ для фазы сердечного цикла p in [0, 1)
+        function computeECGValue(p) {
+            // Зубец P (деполяризация предсердий): p ~ 0.12
+            const pWave = 0.18 * Math.exp(-Math.pow((p - 0.12) / 0.032, 2));
+            // Зубец Q: p ~ 0.25
+            const qWave = -0.14 * Math.exp(-Math.pow((p - 0.255) / 0.012, 2));
+            // Зубец R (пик возбуждения желудочков): p ~ 0.28
+            const rWave = 0.95 * Math.exp(-Math.pow((p - 0.28) / 0.015, 2));
+            // Зубец S: p ~ 0.305
+            const sWave = -0.25 * Math.exp(-Math.pow((p - 0.305) / 0.014, 2));
+            // Зубец T (реполяризация желудочков): p ~ 0.52
+            const tWave = 0.28 * Math.exp(-Math.pow((p - 0.52) / 0.055, 2));
+
+            return pWave + qWave + rWave + sWave + tWave;
+        }
+
+        function drawECGMonitor(currentECGVal, phase) {
+            const canvas = document.getElementById('ecg-canvas');
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+
+            const rect = canvas.getBoundingClientRect();
+            if (canvas.width !== Math.floor(rect.width) || canvas.height !== Math.floor(rect.height)) {
+                canvas.width = Math.floor(rect.width);
+                canvas.height = Math.floor(rect.height);
+            }
+
+            const w = canvas.width;
+            const h = canvas.height;
+
+            ecgHistory.push(currentECGVal);
+            if (ecgHistory.length > 180) ecgHistory.shift();
+
+            ctx.clearRect(0, 0, w, h);
+
+            // Медицинская сетка ЭКГ
+            ctx.strokeStyle = 'rgba(16, 185, 129, 0.12)';
+            ctx.lineWidth = 1;
+            const gridStep = 14;
+            for (let x = 0; x < w; x += gridStep) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+            }
+            for (let y = 0; y < h; y += gridStep) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+            }
+
+            // Линия ЭКГ
+            const baseline = h * 0.72;
+            const amp = h * 0.58;
+
+            ctx.beginPath();
+            ctx.strokeStyle = '#10B981';
+            ctx.lineWidth = 2;
+            ctx.shadowColor = '#10B981';
+            ctx.shadowBlur = 6;
+
+            for (let i = 0; i < ecgHistory.length; i++) {
+                const x = (i / (ecgHistory.length - 1)) * (w - 8);
+                const y = baseline - ecgHistory[i] * amp;
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+
+            // Светящаяся точка в конце луча
+            const lastX = w - 8;
+            const lastY = baseline - ecgHistory[ecgHistory.length - 1] * amp;
+            ctx.fillStyle = '#A7F3D0';
+            ctx.beginPath();
+            ctx.arc(lastX, lastY, 3, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Обновление текстового бейджа фазы кардиоцикла
+            const phaseBadge = document.getElementById('ecg-phase-badge');
+            if (phaseBadge) {
+                if (phase < 0.22) phaseBadge.textContent = 'Зубец P • Систола предсердий';
+                else if (phase < 0.45) phaseBadge.textContent = 'QRS • Систола желудочков';
+                else phaseBadge.textContent = 'Зубец T • Диастола (наполнение)';
+            }
+        }
+
+        // Синтезатор звука тонов сердца («Тук-дуб» через Web Audio API)
+        function togglePulseSound() {
+            isSoundEnabled = !isSoundEnabled;
+            document.getElementById('btn-sound-pulse').classList.toggle('active', isSoundEnabled);
+            if (isSoundEnabled && !audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (isSoundEnabled && audioCtx && audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        function playHeartTone(freq, duration) {
+            if (!isSoundEnabled || !audioCtx) return;
+            try {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(28, audioCtx.currentTime + duration);
+
+                gain.gain.setValueAtTime(0.28, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + duration);
+            } catch (e) {}
+        }
+
+        // =========================================================================
+        // 9. ДОПОЛНЕННАЯ РЕАЛЬНОСТЬ (LIVE CAMERA AR + WEBXR)
+        // =========================================================================
+        async function toggleARMode() {
+            if (isARActive) stopARMode();
+            else await startARMode();
+        }
+
+        async function startARMode() {
+            const videoEl = document.getElementById('ar-camera-video');
+            const btnText = document.getElementById('ar-btn-text');
+            const arHud = document.getElementById('ar-overlay-hud');
+            const arControls = document.getElementById('ar-controls-box');
+
+            // 1. Попытка нативного WebXR ('immersive-ar')
+            if (navigator.xr && await navigator.xr.isSessionSupported('immersive-ar').catch(() => false)) {
+                try {
+                    xrSession = await navigator.xr.requestSession('immersive-ar', {
+                        optionalFeatures: ['dom-overlay'],
+                        domOverlay: { root: document.body }
+                    });
+                    renderer.xr.setReferenceSpaceType('local');
+                    await renderer.xr.setSession(xrSession);
+
+                    scene.background = null;
+                    scene.fog = null;
+                    if (particleField) particleField.visible = false;
+                    if (currentModelGroup) {
+                        const s = 0.22 * arUserScale;
+                        currentModelGroup.scale.set(s, s, s);
+                        currentModelGroup.position.set(0, 0, -1.1);
+                    }
+
+                    isARActive = true;
+                    btnText.textContent = 'Выйти из AR';
+                    showToast('WebXR AR запущен! Осмотрите пространство вокруг.');
+
+                    xrSession.addEventListener('end', () => {
+                        xrSession = null;
+                        stopARMode();
+                    });
+                    return;
+                } catch (err) {
+                    console.warn('WebXR недоступен, переход в режим AR-камеры:', err);
+                }
+            }
+
+            // 2. Режим живой AR-камеры (getUserMedia)
+            try {
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error('Браузер не поддерживает камеру.');
+                }
+
+                arCameraStream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        facingMode: currentFacingMode,
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 }
+                    },
+                    audio: false
+                });
+
+                videoEl.srcObject = arCameraStream;
+                videoEl.style.display = 'block';
+
+                scene.background = null;
+                scene.fog = null;
+                if (particleField) particleField.visible = false;
+
+                isARActive = true;
+                btnText.textContent = 'Выключить AR';
+                arHud.classList.remove('hidden');
+                arControls.classList.remove('hidden');
+                showToast('AR-камера активна! Вращайте сердце и меняйте масштаб.');
+            } catch (error) {
+                console.error('Ошибка доступа к камере:', error);
+                showToast('Не удалось включить камеру. Проверьте разрешения браузера.');
+            }
+        }
+
+        function stopARMode() {
+            const videoEl = document.getElementById('ar-camera-video');
+            const btnText = document.getElementById('ar-btn-text');
+            const arHud = document.getElementById('ar-overlay-hud');
+            const arControls = document.getElementById('ar-controls-box');
+
+            if (xrSession) {
+                xrSession.end().catch(() => {});
+                xrSession = null;
+            }
+            if (arCameraStream) {
+                arCameraStream.getTracks().forEach(track => track.stop());
+                arCameraStream = null;
+            }
+
+            videoEl.srcObject = null;
+            videoEl.style.display = 'none';
+
+            scene.background = new THREE.Color(0x050912);
+            scene.fog = new THREE.FogExp2(0x050912, 0.032);
+            if (particleField) particleField.visible = true;
+            if (currentModelGroup) {
+                currentModelGroup.scale.set(1, 1, 1);
+                currentModelGroup.position.set(0, 0, 0);
+            }
+
+            isARActive = false;
+            btnText.textContent = 'Запустить AR (Камера)';
+            arHud.classList.add('hidden');
+            arControls.classList.add('hidden');
+        }
+
+        async function switchARCamera() {
+            if (!isARActive) return;
+            currentFacingMode = currentFacingMode === 'environment' ? 'user' : 'environment';
+            if (arCameraStream) {
+                arCameraStream.getTracks().forEach(track => track.stop());
+            }
+            await startARMode();
+        }
+
+        function updateARScale(val) {
+            arUserScale = parseFloat(val);
+            document.getElementById('ar-scale-val').textContent = `${arUserScale.toFixed(1)}x`;
+            if (currentModelGroup && isARActive) {
+                const s = xrSession ? 0.22 * arUserScale : arUserScale;
+                currentModelGroup.scale.set(s, s, s);
+            }
+        }
+
+        function toggleARHelpModal(show) {
+            document.getElementById('ar-help-modal').classList.toggle('hidden', !show);
+        }
+
+        function showToast(text) {
+            const toast = document.getElementById('toast-message');
+            toast.textContent = text;
+            toast.style.opacity = '1';
+            clearTimeout(toast._timer);
+            toast._timer = setTimeout(() => {
+                toast.style.opacity = '0';
+            }, 3400);
+        }
+
+        // =========================================================================
+        // 10. ГЛАВНЫЙ ЦИКЛ АНИМАЦИИ (СЕРДЦЕБИЕНИЕ, КРОВОТОК, ИМПУЛЬС ПРОВОДЯЩЕЙ СИСТЕМЫ)
+        // =========================================================================
+        function animate() {
+            const delta = Math.min(clock.getDelta(), 0.1);
+            const elapsed = clock.getElapsedTime();
+
+            // Обновление фазы сердечного цикла согласно установленной ЧСС (BPM)
+            const beatsPerSec = heartBPM / 60;
+            const prevPhase = cardiacPhase;
+            cardiacPhase = (cardiacPhase + delta * beatsPerSec) % 1.0;
+
+            // Сброс триггеров тонов сердца в начале нового цикла
+            if (cardiacPhase < prevPhase) {
+                lubPlayed = false;
+                dubPlayed = false;
+            }
+            // I тон («Тук» — систола желудочков)
+            if (cardiacPhase >= 0.27 && !lubPlayed) {
+                playHeartTone(95, 0.11);
+                lubPlayed = true;
+            }
+            // II тон («Дуб» — закрытие полулунных клапанов)
+            if (cardiacPhase >= 0.56 && !dubPlayed) {
+                playHeartTone(125, 0.08);
+                dubPlayed = true;
+            }
+
+            // Вычисление амплитуды ЭКГ и отрисовка графика
+            const ecgVal = computeECGValue(cardiacPhase);
+            drawECGMonitor(ecgVal, cardiacPhase);
+
+            // Пульсация индикаторной точки на кардиомониторе
+            const dot = document.getElementById('pulse-indicator-dot');
+            if (dot) {
+                const beatScale = 1 + Math.max(0, ecgVal) * 0.65;
+                dot.style.transform = `scale(${beatScale})`;
+            }
+
+            // Анимация сокращения предсердий (пик на phase ~ 0.15) и желудочков (пик на phase ~ 0.34)
+            const atrialContraction = Math.exp(-Math.pow((cardiacPhase - 0.15) / 0.055, 2));
+            const ventricularContraction = Math.exp(-Math.pow((cardiacPhase - 0.34) / 0.075, 2));
+
+            // 1. Анимация внешней модели сердца
+            if (modelRefs.type === 'external') {
+                const { atriaGroup, ventriclesGroup } = modelRefs;
+                if (atriaGroup) {
+                    const sA = 1.0 - atrialContraction * 0.07;
+                    atriaGroup.scale.set(sA, sA, sA);
+                }
+                if (ventriclesGroup) {
+                    const sV = 1.0 - ventricularContraction * 0.085;
+                    ventriclesGroup.scale.set(sV, 1.0 - ventricularContraction * 0.05, sV);
+                }
+            }
+
+            // 2. Анимация разреза сердца (движение створок клапанов и потоков частиц крови)
+            if (modelRefs.type === 'internal') {
+                const {
+                    root, venousPath, arterialPath, venousParticles, arterialParticles,
+                    triLeftLeaf, triRightLeaf, mitLeftLeaf, mitRightLeaf
+                } = modelRefs;
+
+                // Лёгкая пульсация всей модели в такт систоле
+                const pScale = (isARActive ? (xrSession ? 0.22 * arUserScale : arUserScale) : 1.0) * (1.0 - ventricularContraction * 0.045);
+                root.scale.set(pScale, pScale, pScale);
+
+                // Открытие створчатых клапанов во время диастолы/систолы предсердий и захлопывание в систолу желудочков
+                const valveOpenAngle = (1.0 - ventricularContraction) * 0.68;
+                if (triLeftLeaf && triRightLeaf && mitLeftLeaf && mitRightLeaf) {
+                    triLeftLeaf.rotation.z = -valveOpenAngle;
+                    triRightLeaf.rotation.z = valveOpenAngle;
+                    mitLeftLeaf.rotation.z = -valveOpenAngle;
+                    mitRightLeaf.rotation.z = valveOpenAngle;
+                }
+
+                // Движение частиц венозной и артериальной крови с ускорением во время выброса
+                const flowBoost = 1.0 + ventricularContraction * 1.4;
+                const flowProgress = (elapsed * 0.22 * beatsPerSec * flowBoost) % 1.0;
+
+                if (venousParticles && arterialParticles) {
+                    for (let i = 0; i < venousParticles.length; i++) {
+                        const tV = (venousParticles[i].offset + elapsed * 0.24 * beatsPerSec) % 1.0;
+                        venousParticles[i].mesh.position.copy(venousPath.getPointAt(tV));
+
+                        const tA = (arterialParticles[i].offset + elapsed * 0.24 * beatsPerSec) % 1.0;
+                        arterialParticles[i].mesh.position.copy(arterialPath.getPointAt(tA));
+                    }
+                }
+            }
+
+            // 3. Анимация проводящей системы сердца (синхронно с ЭКГ!)
+            if (modelRefs.type === 'conduction') {
+                const {
+                    saNode, avNode, internodalPaths, rightBundleCurve, leftBundleCurve,
+                    sparkAtria1, sparkAtria2, sparkRightV, sparkLeftV
+                } = modelRefs;
+
+                // Вспышка СА-узла в начале цикла (0.0 -> 0.12)
+                const saGlow = Math.exp(-Math.pow((cardiacPhase - 0.05) / 0.04, 2));
+                saNode.scale.setScalar(1.0 + saGlow * 0.55);
+                saNode.material.emissiveIntensity = 0.6 + saGlow * 2.2;
+
+                // Вспышка АВ-узла (0.16 -> 0.24)
+                const avGlow = Math.exp(-Math.pow((cardiacPhase - 0.20) / 0.04, 2));
+                avNode.scale.setScalar(1.0 + avGlow * 0.55);
+                avNode.material.emissiveIntensity = 0.6 + avGlow * 2.2;
+
+                // Пробегание импульса по предсердиям (phase 0.03 .. 0.20 -> зубец P)
+                if (cardiacPhase >= 0.03 && cardiacPhase <= 0.21) {
+                    const tAtria = (cardiacPhase - 0.03) / 0.18;
+                    sparkAtria1.visible = true;
+                    sparkAtria2.visible = true;
+                    sparkAtria1.position.copy(internodalPaths[0].getPointAt(tAtria));
+                    sparkAtria2.position.copy(internodalPaths[2].getPointAt(tAtria));
+                } else {
+                    sparkAtria1.visible = false;
+                    sparkAtria2.visible = false;
+                }
+
+                // Пробегание импульса по пучку Гиса, ножкам и волокнам Пуркинье (phase 0.23 .. 0.42 -> комплекс QRS)
+                if (cardiacPhase >= 0.23 && cardiacPhase <= 0.43) {
+                    const tVent = (cardiacPhase - 0.23) / 0.20;
+                    sparkRightV.visible = true;
+                    sparkLeftV.visible = true;
+                    sparkRightV.position.copy(rightBundleCurve.getPointAt(tVent));
+                    sparkLeftV.position.copy(leftBundleCurve.getPointAt(tVent));
+                } else {
+                    sparkRightV.visible = false;
+                    sparkLeftV.visible = false;
+                }
+            }
+
+            // Плавный перелёт камеры к выбранной 3D-метке
+            if (cameraTransition && !xrSession) {
+                camera.position.lerp(cameraTransition.endPos, 0.08);
+                controls.target.lerp(cameraTransition.endTarget, 0.08);
+                if (camera.position.distanceTo(cameraTransition.endPos) < 0.03) {
+                    cameraTransition = null;
+                }
+            }
+
+            if (particleField && particleField.visible) {
+                particleField.rotation.y = elapsed * 0.025;
+            }
+
+            controls.update();
+            renderer.render(scene, camera);
+            updateHotspotsScreenPositions();
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        window.onload = function () {
+            initThreeScene();
+        };
+    </script>
+</body>
+</html>
